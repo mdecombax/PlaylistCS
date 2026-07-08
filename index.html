@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClassPass — The Churn Investigation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔎</text></svg>">
+<style>
+  /* ── Investigation room: deliberate single dark theme ── */
+  :root{
+    --bg:#0b0e13; --surface:#0e1116; --card:#131823; --card2:#182030;
+    --ink:#eef1f6; --ink2:#a6afbf; --muted:#7c8595;
+    --hair:rgba(255,255,255,.08); --grid:#212836;
+    --blue:#3987e5; --blue-dim:rgba(57,135,229,.16);
+    --red:#e66767; --red-dim:rgba(230,103,103,.14);
+    --green:#199e70; --amber:#c98500;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){ html{scroll-behavior:auto} }
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.55}
+  ::selection{background:var(--blue);color:#fff}
+
+  /* progress rail */
+  #rail{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;gap:14px;
+    padding:10px 20px;background:rgba(11,14,19,.82);backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--hair);font-family:var(--mono);font-size:11px}
+  #rail .brand{letter-spacing:.14em;color:var(--ink2);white-space:nowrap}
+  #rail .badges{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+  .badge{display:flex;gap:6px;align-items:center;padding:4px 10px;border:1px solid var(--hair);
+    border-radius:999px;color:var(--muted);transition:all .4s;white-space:nowrap}
+  .badge b{font-weight:400;color:var(--muted)}
+  .badge.done{border-color:rgba(57,135,229,.55);color:var(--ink)}
+  .badge.done b{color:var(--blue)}
+  @media (max-width:680px){
+    #rail .brand{display:none}
+    #rail .badges{margin:0 auto}
+    section.act{padding-top:84px}
+  }
+
+  section.act{max-width:1020px;margin:0 auto;padding:96px 24px 40px;min-height:88vh;display:flex;
+    flex-direction:column;justify-content:center}
+  section.act.short{min-height:0;padding-bottom:20px}
+  .eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.22em;color:var(--blue);margin:0 0 14px}
+  h1,h2{font-weight:800;letter-spacing:-.02em;text-wrap:balance;margin:0 0 12px}
+  h1{font-size:clamp(34px,5.4vw,58px);line-height:1.06}
+  h2{font-size:clamp(26px,3.6vw,38px);line-height:1.12}
+  .lede{color:var(--ink2);font-size:17px;max-width:62ch;margin:0 0 26px}
+  .note{color:var(--muted);font-size:13.5px;max-width:68ch}
+  .num{font-variant-numeric:tabular-nums}
+
+  .chips{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 8px}
+  .chip{font-family:var(--mono);font-size:12px;color:var(--ink2);padding:7px 12px;
+    border:1px solid var(--hair);border-radius:8px;background:var(--surface)}
+  .chip b{color:var(--ink);font-weight:600}
+
+  .cards3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:20px 0}
+  .defcard{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:16px 18px}
+  .defcard .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:8px}
+  .defcard p{margin:0;font-size:13.5px;color:var(--ink2)}
+  .defcard p strong{color:var(--ink)}
+  .defcard.absent .k{color:var(--red)}
+
+  button.cta,button.step,button.chipbtn,button.tab{font-family:var(--mono);cursor:pointer;
+    border-radius:10px;transition:all .2s}
+  button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  button.cta{background:var(--blue);color:#fff;border:0;font-size:13px;letter-spacing:.06em;
+    padding:13px 22px;margin-top:10px;align-self:flex-start}
+  button.cta:hover{filter:brightness(1.12)}
+  button.cta[disabled]{opacity:.35;cursor:default}
+
+  .panel{background:var(--card);border:1px solid var(--hair);border-radius:14px;padding:22px;margin:22px 0}
+  canvas.field{width:100%;height:300px;display:block;border-radius:8px}
+
+  .fieldhead{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+  .bignum{font-size:clamp(38px,6vw,64px);font-weight:800;letter-spacing:-.03em;line-height:1}
+  .bignum.blue{color:var(--blue)} .bignum.red{color:var(--red)}
+  .fieldhead .lbl{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .fieldhead .date{font-family:var(--mono);font-size:14px;color:var(--ink2);margin-left:auto}
+
+  input[type=range]{width:100%;margin:14px 0 4px;accent-color:var(--blue);height:26px}
+  .spark{width:100%;height:74px;display:block}
+
+  .answer{background:linear-gradient(135deg,rgba(57,135,229,.13),rgba(57,135,229,.04));
+    border:1px solid rgba(57,135,229,.45);border-radius:14px;padding:22px 24px;margin:18px 0 0;
+    opacity:0;transform:translateY(14px);transition:opacity .6s,transform .6s;pointer-events:none}
+  .answer.on{opacity:1;transform:none;pointer-events:auto}
+  .answer .tag{font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;color:var(--blue);margin-bottom:6px}
+  .answer .val{font-size:clamp(34px,5vw,54px);font-weight:800;letter-spacing:-.03em;line-height:1.05}
+  .answer p{margin:10px 0 0;color:var(--ink2);font-size:14px;max-width:64ch}
+
+  /* Q2 steps */
+  .steps{display:flex;flex-direction:column;gap:10px;margin:6px 0 4px}
+  button.step{display:flex;gap:14px;align-items:center;text-align:left;background:var(--card);
+    border:1px solid var(--hair);color:var(--ink2);font-size:13px;padding:14px 16px}
+  button.step:not([disabled]):hover{border-color:rgba(57,135,229,.5)}
+  button.step[disabled]{opacity:.38;cursor:default}
+  button.step .n{font-family:var(--mono);font-size:11px;color:var(--muted);border:1px solid var(--hair);
+    border-radius:999px;padding:3px 9px;flex:none}
+  button.step.done{border-color:rgba(57,135,229,.5);color:var(--ink)}
+  button.step.done .n{color:var(--blue);border-color:rgba(57,135,229,.5)}
+  button.step .res{margin-left:auto;font-family:var(--mono);font-size:15px;color:var(--ink);opacity:0;transition:opacity .5s}
+  button.step.done .res{opacity:1}
+  .ratiobar{height:34px;border-radius:8px;background:var(--card2);overflow:hidden;display:flex;margin:16px 0 6px}
+  .ratiobar .seg{height:100%;transition:width 1s cubic-bezier(.2,.8,.2,1);min-width:0}
+  .ratiobar .a{background:var(--blue);width:0}
+  .ratiobar .c{background:var(--red);width:0}
+  .barlegend{display:flex;gap:18px;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+  .dotk{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+
+  svg text{font-family:var(--mono);font-size:11px;fill:var(--muted)}
+  svg .dlbl{fill:var(--ink);font-size:12px}
+  #tt{position:fixed;z-index:99;pointer-events:none;background:#1c2331;border:1px solid var(--hair);
+    border-radius:8px;padding:8px 11px;font-family:var(--mono);font-size:11.5px;color:var(--ink2);
+    opacity:0;transition:opacity .12s;max-width:240px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+  #tt b{color:var(--ink)}
+
+  .chipsrow{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
+  button.chipbtn{background:var(--card);border:1px solid var(--hair);color:var(--ink2);
+    font-size:12px;padding:10px 14px}
+  button.chipbtn:hover{border-color:rgba(57,135,229,.5)}
+  button.chipbtn[aria-pressed=true]{border-color:var(--blue);color:var(--ink);background:var(--blue-dim)}
+
+  .tabs{display:flex;gap:8px;margin:8px 0 0;flex-wrap:wrap}
+  button.tab{background:none;border:1px solid var(--hair);color:var(--ink2);font-size:12px;padding:9px 16px}
+  button.tab[aria-selected=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+  .tabpanel{display:none}
+  .tabpanel.on{display:block}
+  .insight{display:flex;gap:12px;align-items:flex-start;background:var(--card2);border-left:3px solid var(--blue);
+    border-radius:0 10px 10px 0;padding:14px 16px;margin:16px 0 0;font-size:14px;color:var(--ink2)}
+  .insight strong{color:var(--ink)}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:4px 0 16px}
+  .tile{background:var(--card2);border:1px solid var(--hair);border-radius:10px;padding:14px 16px}
+  .tile .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;margin-bottom:6px}
+  .tile .v{font-size:26px;font-weight:800;letter-spacing:-.02em}
+  .tile .s{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:2px}
+
+  .recos{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin:18px 0 0}
+  .reco{background:var(--card);border:1px solid var(--hair);border-radius:12px;padding:18px}
+  .reco .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;color:var(--blue);margin-bottom:8px}
+  .reco h3{margin:0 0 8px;font-size:16px;letter-spacing:-.01em}
+  .reco p{margin:0;font-size:13px;color:var(--ink2)}
+
+  .verdict{display:flex;flex-direction:column;gap:10px;margin:22px 0}
+  .vrow{display:flex;gap:18px;align-items:baseline;background:var(--card);border:1px solid var(--hair);
+    border-radius:12px;padding:16px 20px;flex-wrap:wrap}
+  .vrow .q{font-family:var(--mono);font-size:11px;color:var(--muted);flex:none;width:26px}
+  .vrow .t{color:var(--ink2);font-size:14px;flex:1;min-width:220px}
+  .vrow .a{font-weight:800;font-size:22px;letter-spacing:-.02em;color:var(--blue);white-space:nowrap}
+  details{margin:14px 0 0;color:var(--muted);font-size:13px}
+  details summary{cursor:pointer;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em}
+  .dtable{overflow-x:auto;margin-top:10px}
+  table{border-collapse:collapse;font-family:var(--mono);font-size:12px;color:var(--ink2)}
+  th,td{padding:6px 14px 6px 0;text-align:right;border-bottom:1px solid var(--hair);font-weight:400}
+  th{color:var(--muted)}
+  td:first-child,th:first-child{text-align:left}
+  footer{max-width:1020px;margin:0 auto;padding:30px 24px 60px;color:var(--muted);
+    font-family:var(--mono);font-size:11px;border-top:1px solid var(--hair)}
+</style>
+</head>
+<body>
+
+<nav id="rail" aria-label="Progress">
+  <span class="brand">CHURN INVESTIGATION · CLASSPASS</span>
+  <div class="badges">
+    <span class="badge" id="b1">Q1 <b>—</b></span>
+    <span class="badge" id="b2">Q2 <b>—</b></span>
+    <span class="badge" id="b3">Q3 <b>—</b></span>
+    <span class="badge" id="b4">Q4 <b>—</b></span>
+  </div>
+</nav>
+
+<!-- ═══════════ ACT 0 · CONTEXT ═══════════ -->
+<section class="act" id="act0">
+  <p class="eyebrow">FP&amp;A CASE STUDY · DATA PULLED OCTOBER 15, 2016</p>
+  <h1>February 2016.<br>5,001 customers join ClassPass.</h1>
+  <p class="lede">Eight months later, only 2,708 remain. This investigation follows the cohort day
+    by day — every dot below is one customer — to answer the four questions in the brief.</p>
+  <div class="panel">
+    <div class="fieldhead">
+      <span class="lbl">1 DOT = 1 CUSTOMER · <span style="color:var(--blue)">●</span> active ·
+        <span style="color:var(--red)">●</span> churned</span>
+      <span class="date num" id="herodate"></span>
+    </div>
+    <canvas class="field" id="heroCanvas" aria-label="Animation: the cohort of 5,001 customers lights up through February, then fades out churn by churn"></canvas>
+  </div>
+  <div class="chips num">
+    <span class="chip"><b>5,001</b> customers</span>
+    <span class="chip"><b>30,479</b> subscription months</span>
+    <span class="chip"><b>3</b> cities</span>
+    <span class="chip"><b>45.8%</b> cumulative churn as of Oct 15</span>
+  </div>
+  <div class="cards3">
+    <div class="defcard"><div class="k">RULE #1 · BILL DATE</div>
+      <p>A customer who joins on February 11 is charged <strong>on the 11th of every month</strong>, for one
+      month of service (the 11th through the 10th). One row = one subscription month.</p></div>
+    <div class="defcard"><div class="k">RULE #2 · CHURN</div>
+      <p>After a cancellation request, the customer stays active until the end of the current subscription
+      month: their churn is dated <strong>the last day of service</strong>.</p></div>
+    <div class="defcard"><div class="k">RULE #3 · CHURN RATE</div>
+      <p><strong>Churns during the period ÷ customers active at the start of the period.</strong> This is the
+      definition set by the brief — it is applied as-is in questions 2 and 3.</p></div>
+  </div>
+  <div><button class="cta" onclick="go('act1')">OPEN THE CASE FILE ↓</button></div>
+</section>
+
+<!-- ═══════════ ACT 1 · Q1 ═══════════ -->
+<section class="act" id="act1">
+  <p class="eyebrow">QUESTION 1</p>
+  <h2>How many customers were still active on June 9, 2016?</h2>
+  <p class="lede">A customer is "active" on day D if one of their subscription months covers D.
+    Drag the slider to sweep the period — or let the investigation take you there.</p>
+  <div class="panel">
+    <div class="fieldhead">
+      <div>
+        <div class="lbl">ACTIVE CUSTOMERS</div>
+        <div class="bignum blue num" id="q1count">180</div>
+      </div>
+      <span class="date num" id="q1date"></span>
+    </div>
+    <canvas class="field" id="q1Canvas" aria-label="Field of 5,001 dots: active in blue, churned in red, for the selected date"></canvas>
+    <input type="range" id="q1slider" min="0" max="257" value="0" step="1"
+      aria-label="Pick a date between February 1 and October 15, 2016">
+    <svg class="spark" id="q1spark" preserveAspectRatio="none" role="img"
+      aria-label="Curve of active customers per day"></svg>
+    <button class="cta" id="q1go">→ JUMP TO JUNE 9, 2016</button>
+  </div>
+  <div class="answer" id="q1answer">
+    <div class="tag">ANSWER #1</div>
+    <div class="val num" id="q1val">0</div>
+    <p>By June 9, <b>1,523</b> customers of the cohort had churned (last day of service reached before
+      that date): 5,001 − 1,523 = <b>3,478</b> customers still active.</p>
+  </div>
+</section>
+
+<!-- ═══════════ ACT 2 · Q2 ═══════════ -->
+<section class="act" id="act2">
+  <p class="eyebrow">QUESTION 2</p>
+  <h2>What was the April 2016 churn rate?</h2>
+  <p class="lede">We apply the brief's definition, step by step. Click to unfold the calculation.</p>
+  <div class="panel">
+    <div class="steps">
+      <button class="step" id="s1"><span class="n">STEP 1</span>
+        Who is active at the start of April&nbsp;? <span class="res num" id="s1r"></span></button>
+      <button class="step" id="s2" disabled><span class="n">STEP 2</span>
+        How many will churn during April&nbsp;? <span class="res num" id="s2r"></span></button>
+      <button class="step" id="s3" disabled><span class="n">STEP 3</span>
+        Divide. <span class="res num" id="s3r"></span></button>
+    </div>
+    <div class="ratiobar" aria-hidden="true"><div class="seg c" id="segC"></div><div class="seg a" id="segA"></div></div>
+    <div class="barlegend num" id="q2legend" style="visibility:hidden">
+      <span><span class="dotk" style="background:var(--red)"></span>469 April churns</span>
+      <span><span class="dotk" style="background:var(--blue)"></span>3,901 still active on May 1</span>
+    </div>
+  </div>
+  <div class="answer" id="q2answer">
+    <div class="tag">ANSWER #2</div>
+    <div class="val num">10.7%</div>
+    <p>469 April churns ÷ 4,370 active on April 1 = <b>10.73%</b>.
+      The chart below places April in the monthly trajectory — the rate has been falling
+      steadily since March.</p>
+  </div>
+  <div class="panel" id="q2chartwrap" style="display:none">
+    <div class="lbl" style="font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.14em">
+      MONTHLY CHURN RATE — churns in month ÷ active on the 1st (hover the bars)</div>
+    <svg id="q2chart" viewBox="0 0 720 240" style="width:100%;height:auto" role="img"
+      aria-label="Monthly churn rate from March to September 2016, April highlighted"></svg>
+    <details><summary>CHART DATA</summary><div class="dtable"><table id="q2table"></table></div></details>
+    <p class="note" style="margin-top:10px">February is excluded: the cohort joins throughout the month
+      (only 180 active on February 1), so the ratio is not comparable. Subscription months also vary in
+      length (29, 30 or 31 days) — normalized per day, the decline holds: 0.394%/day in March →
+      0.358 in April → 0.294 in May. The deceleration is real, not a calendar artifact.</p>
+  </div>
+</section>
+
+<!-- ═══════════ ACT 3 · Q3 ═══════════ -->
+<section class="act" id="act3">
+  <p class="eyebrow">QUESTION 3</p>
+  <h2>How many will churn in October?</h2>
+  <p class="lede">The data stops on October 15: we have to predict. The churn rate has been decelerating
+    since March — extend the curve, then compare three ways of estimating.</p>
+  <div class="panel">
+    <div class="lbl" style="font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.14em">
+      MONTHLY CHURN RATE, MARCH → SEPTEMBER (hover the points)</div>
+    <svg id="q3chart" viewBox="0 0 720 280" style="width:100%;height:auto" role="img"
+      aria-label="Churn rate curve from March to September with a projection to October"></svg>
+    <button class="cta" id="q3go">EXTEND THE CURVE →</button>
+    <div class="chipsrow" id="q3chips" style="display:none">
+      <button class="chipbtn" data-m="0" aria-pressed="false">Sept. rate held flat · 5.1%</button>
+      <button class="chipbtn" data-m="1" aria-pressed="true">Continued deceleration · 4.7%</button>
+      <button class="chipbtn" data-m="2" aria-pressed="false">Already locked in at Oct 15</button>
+    </div>
+    <p class="note num" id="q3method" style="display:none"></p>
+  </div>
+  <div class="answer" id="q3answer">
+    <div class="tag">ANSWER #3</div>
+    <div class="val num">≈ 133 churns</div>
+    <p>2,815 customers active on October 1. The monthly rate decelerates steadily (the average
+      month-over-month ratio of the last three months is ≈ 0.93): 5.09% × 0.93 ≈ 4.7%, i.e.
+      <b>≈ 133 churns</b> — reasonable range <b>130–145</b>. Sanity check: <b>96 October churns are
+      already locked in</b> at extraction time (cancellation filed, last day of service falling in
+      October) — the projection only needs ~37 more from the half of the month still open.</p>
+  </div>
+</section>
+
+<!-- ═══════════ ACT 4 · Q4 ═══════════ -->
+<section class="act" id="act4">
+  <p class="eyebrow">QUESTION 4</p>
+  <h2>Who churns — and what should we do?</h2>
+  <p class="lede">Three angles of attack: tenure, city, and the timing of the decision.
+    Only one of the three hides a real lever. Explore.</p>
+  <div class="panel">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-p="pT">By tenure</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="pC">By city</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="pW">Decision timing</button>
+    </div>
+
+    <div class="tabpanel on" id="pT">
+      <svg id="tChart" viewBox="0 0 720 260" style="width:100%;height:auto" role="img"
+        aria-label="Churn rate by tenure month, from 1st to 8th month"></svg>
+      <div class="insight">💡<span><strong>Churn is a failed-start problem.</strong>
+        12.4% of customers leave in their very first month; by month 8 the rate is down to 3.5% —
+        divided by 3.5. Past the 4-month mark, a customer is durably loyal.
+        (Month 9 is truncated by the Oct 15 extraction, not shown.)</span></div>
+    </div>
+
+    <div class="tabpanel" id="pC">
+      <div class="tiles num">
+        <div class="tile"><div class="k" style="color:var(--blue)">■ CITY 1</div>
+          <div class="v">44.0%</div><div class="s">723 / 1,642 churned</div></div>
+        <div class="tile"><div class="k" style="color:var(--green)">■ CITY 2</div>
+          <div class="v">46.5%</div><div class="s">788 / 1,694 churned</div></div>
+        <div class="tile"><div class="k" style="color:var(--amber)">■ CITY 3</div>
+          <div class="v">47.0%</div><div class="s">782 / 1,665 churned</div></div>
+      </div>
+      <svg id="cChart" viewBox="0 0 720 250" style="width:100%;height:auto" role="img"
+        aria-label="Churn rate by tenure month, one curve per city"></svg>
+      <div class="insight">💡<span><strong>Geography is not the lever.</strong>
+        The three cities follow the same trajectory within ±3 points; city 1 retains slightly better
+        after month 4 (5.8% vs 7.6% in city 2 at month 4). Actions should be the same everywhere,
+        with the intensity dialed up a notch in cities 2 and 3.</span></div>
+    </div>
+
+    <div class="tabpanel" id="pW">
+      <svg id="wChart" viewBox="0 0 720 250" style="width:100%;height:auto" role="img"
+        aria-label="Distribution of cancellation requests by days remaining before the end of the cycle"></svg>
+      <div class="insight">💡<span><strong>The decision is made right before the charge.</strong>
+        64.6% of cancellation requests (1,482 of 2,293) are filed within the last 7 days of the
+        billing cycle. That is an identifiable intervention window, customer by customer, ahead of
+        every billing date.</span></div>
+    </div>
+  </div>
+  <button class="cta" id="q4go">DERIVE THE LEVERS →</button>
+  <div class="answer" id="q4answer">
+    <div class="tag">ANSWER #4 · FOUR LEVERS</div>
+    <div class="recos">
+      <div class="reco"><div class="k">LEVER · MONTHS 1–3</div>
+        <h3>90-day onboarding</h3>
+        <p>Half of all churn happens in the first 3 months. Activation program:
+        guided first booking within 7 days, session goals, targeted nudge whenever a
+        customer hasn't booked for 10 days.</p></div>
+      <div class="reco"><div class="k">LEVER · D−7 WINDOW</div>
+        <h3>Intervene before the charge</h3>
+        <p>2 out of 3 cancellations are decided in the last week of the cycle. Score the risk
+        (no usage during the month) and offer a subscription pause or a lighter plan before
+        billing — rather than leaving cancellation as the only exit.</p></div>
+      <div class="reco"><div class="k">LEVER · AFTER THE DECISION</div>
+        <h3>Win back during the paid runway</h3>
+        <p>Churners keep on average 8.1 paid days of service after requesting cancellation —
+        617 client-months in total, and 1 in 5 has 14+ days left. Decided but still active and
+        reachable: a warm win-back window (pause, downgrade, one great last experience).</p></div>
+      <div class="reco"><div class="k">LEVER · THE 4-MONTH MARK</div>
+        <h3>Reward crossing the threshold</h3>
+        <p>After 4 months, churn collapses naturally. Celebrate the milestone, add a loyalty
+        perk (invite a friend, premium class) to pull as many customers as possible past this
+        tipping point — starting with cities 2 and 3.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ ACT 5 · WHAT IT'S WORTH ═══════════ -->
+<section class="act short" id="actW">
+  <p class="eyebrow">BEYOND THE BRIEF · Nº1</p>
+  <h2>What it's worth, in dollars</h2>
+  <p class="lede">Churn rates are the symptom; revenue is the stake. Translating the survival table
+    into money is what turns the four levers into a business case.</p>
+  <div class="panel">
+    <div class="tiles num">
+      <div class="tile"><div class="k" style="color:var(--blue)">EXPECTED LIFETIME</div>
+        <div class="v">16–21 mo</div><div class="s">from the tenure hazard table, long-run exit 3.5–5%/mo</div></div>
+      <div class="tile"><div class="k" style="color:var(--blue)">LTV PER CUSTOMER</div>
+        <div class="v">$1.9–2.5k</div><div class="s">at an assumed $120/month plan (2016 pricing)</div></div>
+      <div class="tile"><div class="k" style="color:var(--green)">1 PT OFF MONTH-1 CHURN</div>
+        <div class="v">≈ $104k</div><div class="s">50 customers saved × ~$2.1k residual LTV, per cohort</div></div>
+      <div class="tile"><div class="k" style="color:var(--green)">ANNUALIZED, 12 COHORTS</div>
+        <div class="v">$1.2M+</div><div class="s">same 1-point improvement, applied to every monthly cohort</div></div>
+    </div>
+    <div class="insight">💡<span><strong>The onboarding lever is the one to fund first.</strong>
+      Cutting month-1 churn from 12.4% to 11.4% is worth roughly $104k per monthly cohort in
+      lifetime revenue — over $1.2M a year if the fix holds across cohorts. The same 1-point cut
+      at month 6 is worth less than half that, because far fewer customers are still exposed.</span></div>
+    <p class="note" style="margin-top:12px">Assumptions, stated: $120/month price, no discounting, no
+      usage costs, and a long-run monthly exit rate of 3.5–5% beyond month 8 (the observed month-8
+      hazard, 3.5%, is a floor — that month is partially censored by the extraction).</p>
+  </div>
+</section>
+
+<!-- ═══════════ ACT 6 · THE COUNTER-INVESTIGATION ═══════════ -->
+<section class="act short" id="actX">
+  <p class="eyebrow">BEYOND THE BRIEF · Nº2</p>
+  <h2>The counter-investigation: what is <em>not</em> in the data</h2>
+  <p class="lede">A good investigator also reports what he searched for and did not find.
+    Four absences were tested explicitly — each one bounds what these answers can claim.</p>
+  <div class="cards3">
+    <div class="defcard absent"><div class="k">ABSENCE #1 · ZERO REACTIVATIONS</div>
+      <p>Tested: <strong>0 gaps</strong> between any customer's subscription months, <strong>0 cancellations
+      followed by later months</strong>. Churn here is the end of a <em>first episode</em>, not proof the
+      customer is gone forever. If rejoiners come back under a new user ID — or after the extraction
+      window — they are invisible: actives are understated (Q1, Q3) and <strong>win-back is a lever this
+      dataset cannot even see</strong>.</p></div>
+    <div class="defcard absent"><div class="k">ABSENCE #2 · ZERO INVOLUNTARY CHURN</div>
+      <p>Every single exit has a cancellation request: 2,293 cancelled + 2,708 active = 5,001, with
+      <strong>no customer ever disappearing silently</strong>. Real subscription data has failed payments —
+      typically 20–40% of churn. Dunning (card retries, expiry emails) is the first blind spot to
+      close in production.</p></div>
+    <div class="defcard absent"><div class="k">ABSENCE #3 · SUSPICIOUSLY FLAT</div>
+      <p>Cancellations by day of week: 13.3–15.3%, essentially uniform. Churn by February join week:
+      46.1% / 45.9% / 45.4%. Clean to the point of looking <strong>simulated</strong> — worth knowing
+      before extrapolating any of these patterns to production data.</p></div>
+    <div class="defcard absent"><div class="k">ABSENCE #4 · ONLY ONE COHORT</div>
+      <p>With a single February cohort, <strong>tenure effects and seasonality are confounded</strong>: the
+      March→September deceleration could partly be calendar, not loyalty. And a February cohort is
+      the tail of the New-Year-resolution wave — a selection bias; its retention curve should not be
+      generalized to, say, a September cohort without checking.</p></div>
+  </div>
+  <p class="note">Also absent: any usage data (visits, bookings) — the onboarding and D−7 levers assume
+    non-usage predicts churn, which these columns cannot confirm. And one curiosity for the road:
+    <b>152 customers joined on February 29</b>. Their bill date is the 29th of every month… and
+    February 2017 does not have one. Every billing system has this edge case; this dataset ends
+    before it bites.</p>
+</section>
+
+<!-- ═══════════ ACT 7 · VERDICT ═══════════ -->
+<section class="act" id="act5">
+  <p class="eyebrow">VERDICT</p>
+  <h2>The case file, closed</h2>
+  <div class="verdict num">
+    <div class="vrow"><span class="q">Q1</span><span class="t">Customers still active on June 9, 2016</span>
+      <span class="a">3,478</span></div>
+    <div class="vrow"><span class="q">Q2</span><span class="t">April 2016 churn rate (469 ÷ 4,370)</span>
+      <span class="a">10.7%</span></div>
+    <div class="vrow"><span class="q">Q3</span><span class="t">Predicted October churns (2,815 active × ≈ 4.7%)</span>
+      <span class="a">≈ 133</span></div>
+    <div class="vrow"><span class="q">Q4</span><span class="t">The real levers: the first 3 months, the D−7 window,
+      the paid runway after cancellation — not geography</span><span class="a">4 levers</span></div>
+    <div class="vrow"><span class="q">+</span><span class="t">Beyond the brief: 1 point off month-1 churn is worth
+      ≈ $104k per monthly cohort — and four tested absences bound these claims</span><span class="a">$1.2M+/yr</span></div>
+  </div>
+  <details>
+    <summary>METHODOLOGY &amp; ASSUMPTIONS</summary>
+    <p style="max-width:72ch">Source: 30,479 "subscription month" rows for 5,001 unique customers
+    (February 2016 cohort), extracted October 15, 2016. A customer is active on day D if one of
+    their rows covers D; their churn is dated the last day of the subscription month carrying a
+    cancellation request (the brief's definition). Monthly churn rate = churns dated in the month ÷
+    active on the 1st. February is excluded from comparisons (cohort still forming) and tenure
+    month 9 is censored (extraction mid-month). The October prediction extends the observed rate
+    deceleration (average month-over-month ratio ≈ 0.93 over July–September) applied to the 2,815
+    actives of October 1. All aggregates were recomputed from the raw data and cross-checked
+    (direct count by date vs daily accumulation). Known limitations: the data contains no
+    reactivations and no involuntary churn (both tested, both absent — see the counter-investigation),
+    so measured churn is gross episode churn; a single cohort confounds tenure with seasonality;
+    and no usage data is available to validate the behavioral levers.</p>
+  </details>
+</section>
+
+<footer>CHURN INVESTIGATION · CLASSPASS — FP&amp;A CASE STUDY · FEBRUARY 2016 COHORT · DATA AS OF OCT 15, 2016<br>
+INTERACTIVE COMPANION TO THE EXCEL DELIVERABLE · MARTIN DECOMBARIEU</footer>
+<div id="tt" role="tooltip"></div>
+
+<script>
+'use strict';
+/* ─────────── DATA (aggregates recomputed from the source file) ─────────── */
+const DA=[180,356,559,735,902,1087,1262,1437,1609,1819,1983,2157,2342,2519,2677,2867,3044,3210,3384,3553,3699,3864,4021,4182,4334,4495,4665,4849,5001,4978,4958,4934,4917,4895,4873,4846,4822,4799,4766,4754,4741,4717,4693,4674,4644,4626,4608,4583,4565,4548,4524,4505,4486,4462,4442,4427,4405,4381,4381,4381,4370,4352,4338,4323,4306,4290,4266,4251,4237,4223,4207,4190,4174,4156,4140,4118,4101,4084,4068,4052,4040,4030,4013,4001,3981,3963,3942,3925,3912,3912,3901,3891,3883,3868,3852,3839,3831,3820,3807,3793,3776,3763,3748,3737,3726,3716,3706,3695,3683,3668,3658,3650,3641,3627,3618,3601,3586,3569,3556,3556,3556,3545,3533,3524,3518,3508,3493,3488,3486,3478,3467,3461,3452,3442,3438,3429,3418,3415,3409,3401,3387,3385,3377,3373,3367,3358,3354,3343,3337,3328,3328,3319,3311,3308,3299,3291,3289,3284,3278,3274,3267,3257,3254,3245,3239,3236,3226,3217,3212,3207,3200,3192,3185,3178,3164,3155,3150,3144,3136,3135,3135,3135,3130,3121,3118,3113,3102,3096,3090,3084,3078,3074,3065,3058,3052,3048,3042,3037,3027,3023,3019,3015,3010,3005,2996,2993,2992,2986,2984,2977,2972,2972,2972,2966,2965,2953,2951,2947,2940,2937,2934,2931,2920,2913,2908,2902,2899,2895,2886,2881,2878,2871,2863,2858,2847,2843,2840,2834,2831,2828,2824,2820,2820,2815,2810,2805,2804,2800,2791,2786,2781,2774,2769,2765,2762,2756,2750,2743];
+const DC=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,23,20,24,17,22,22,27,24,23,33,12,13,24,24,19,30,18,18,25,18,17,24,19,19,24,20,15,22,24,0,0,11,18,14,15,17,16,24,15,14,14,16,17,16,18,16,22,17,17,16,16,12,10,17,12,20,18,21,17,13,0,11,10,8,15,16,13,8,11,13,14,17,13,15,11,11,10,10,11,12,15,10,8,9,14,9,17,15,17,13,0,0,11,12,9,6,10,15,5,2,8,11,6,9,10,4,9,11,3,6,8,14,2,8,4,6,9,4,11,6,9,0,9,8,3,9,8,2,5,6,4,7,10,3,9,6,3,10,9,5,5,7,8,7,7,14,9,5,6,8,1,0,0,5,9,3,5,11,6,6,6,6,4,9,7,6,4,6,5,10,4,4,4,5,5,9,3,1,6,2,7,5,0,0,6,1,12,2,4,7,3,3,3,11,7,5,6,3,4,9,5,3,7,8,5,11,4,3,6,3,3,4,4,0,5,5,5,1,4,9,5,5,7,5,4,3,6,6,7];
+const MONTHLY=[{m:3,n:'Mar',active:4978,ch:608,r:.12214},{m:4,n:'Apr',active:4370,ch:469,r:.10732},{m:5,n:'May',active:3901,ch:356,r:.09126},{m:6,n:'Jun',active:3545,ch:226,r:.06375},{m:7,n:'Jul',active:3319,ch:189,r:.05694},{m:8,n:'Aug',active:3130,ch:164,r:.0524},{m:9,n:'Sep',active:2966,ch:151,r:.05091}];
+const TEN=[{k:1,n:5001,ch:620,n1:1642,c1:195,n2:1694,c2:212,n3:1665,c3:213},{k:2,n:4381,ch:469,n1:1447,c1:146,n2:1482,c2:156,n3:1452,c3:167},{k:3,n:3912,ch:356,n1:1301,c1:122,n2:1326,c2:108,n3:1285,c3:126},{k:4,n:3556,ch:228,n1:1179,c1:68,n2:1218,c2:93,n3:1159,c3:67},{k:5,n:3328,ch:193,n1:1111,c1:58,n2:1125,c2:67,n3:1092,c3:68},{k:6,n:3135,ch:163,n1:1053,c1:54,n2:1058,c2:58,n3:1024,c3:51},{k:7,n:2972,ch:152,n1:999,c1:50,n2:1000,c2:51,n3:973,c3:51},{k:8,n:2820,ch:99,n1:949,c1:28,n2:949,c2:37,n3:922,c3:34}];
+const BEFORE=[134,110,260,243,255,241,114,125,64,60,64,67,57,25,35,30,32,34,34,32,31,26,29,40,42,27,20,11,27,19,5,0];
+const N=5001, NDAYS=DA.length, JUN9=129, D0=new Date(2016,1,1);
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const CSS={blue:'#3987e5',red:'#e66767',green:'#199e70',amber:'#c98500',ink:'#eef1f6',
+  ink2:'#a6afbf',muted:'#7c8595',grid:'#212836'};
+
+/* cumulative sums */
+const deathCum=[]; let acc=0; for(const v of DC){acc+=v; deathCum.push(acc);}
+const joinCum=DA.map((v,i)=>v+deathCum[i]);   // total having joined by day i
+const fmt=n=>n.toLocaleString('en-US');
+const fmtDate=t=>new Intl.DateTimeFormat('en-US',{month:'long',day:'numeric',year:'numeric'}).format(new Date(D0.getTime()+t*864e5));
+const pct=r=>(r*100).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+'%';
+function go(id){document.getElementById(id).scrollIntoView({behavior:RM?'auto':'smooth'})}
+function setBadge(id,txt){const b=document.getElementById(id); b.classList.add('done'); b.querySelector('b').textContent=txt;}
+
+/* ─────────── Particle field (1 dot = 1 customer) ─────────── */
+function shuffledRanks(seed){
+  const a=[...Array(N).keys()]; let s=seed>>>0;
+  const rnd=()=>((s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296);
+  for(let i=N-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}
+  const rank=new Array(N); a.forEach((v,i)=>rank[v]=i); return rank;
+}
+const rankJ=shuffledRanks(42), rankD=shuffledRanks(1337);
+function makeField(canvas){
+  const ctx=canvas.getContext('2d');
+  let pos=[], w=0, h=0, r=1.5, cur=0;
+  function layout(){
+    const dpr=Math.min(devicePixelRatio||1,2);
+    w=canvas.clientWidth; h=canvas.clientHeight;
+    canvas.width=w*dpr; canvas.height=h*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+    const cols=Math.ceil(Math.sqrt(N*w/h)), rows=Math.ceil(N/cols);
+    const cw=w/cols, chh=h/rows; r=Math.max(1.1,Math.min(cw,chh)*.32);
+    pos=[]; let s=7;
+    const rnd=()=>((s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296);
+    for(let i=0;i<N;i++){
+      const c=i%cols, ro=(i/cols)|0;
+      pos.push([(c+.5)*cw+(rnd()-.5)*cw*.55,(ro+.5)*chh+(rnd()-.5)*chh*.55]);
+    }
+  }
+  function draw(t){
+    cur=t; ctx.clearRect(0,0,w,h);
+    const jc=joinCum[t], dc=deathCum[t];
+    for(let i=0;i<N;i++){
+      const joined=rankJ[i]<jc, dead=rankD[i]<dc;
+      ctx.fillStyle=!joined?'rgba(255,255,255,.05)':dead?'rgba(230,103,103,.22)':'rgba(57,135,229,.92)';
+      ctx.beginPath(); ctx.arc(pos[i][0],pos[i][1],dead||!joined?r*.8:r,0,6.2832); ctx.fill();
+    }
+  }
+  layout(); draw(0);
+  addEventListener('resize',()=>{layout();draw(cur);});
+  return {draw,get day(){return cur}};
+}
+
+/* hero: ambient loop */
+const heroField=makeField(document.getElementById('heroCanvas'));
+const heroDate=document.getElementById('herodate');
+if(RM){heroField.draw(NDAYS-1); heroDate.textContent=fmtDate(NDAYS-1);}
+else{
+  let ht=0,last=0;
+  (function loop(ts){
+    if(ts-last>90){ht=(ht+1)%(NDAYS+30); last=ts;
+      const t=Math.min(ht,NDAYS-1); heroField.draw(t); heroDate.textContent=fmtDate(t);}
+    requestAnimationFrame(loop);
+  })(0);
+}
+
+/* ─────────── Q1: scrubbable timeline ─────────── */
+const q1Field=makeField(document.getElementById('q1Canvas'));
+const slider=document.getElementById('q1slider'), q1count=document.getElementById('q1count'),
+      q1date=document.getElementById('q1date');
+let q1done=false;
+function q1set(t){
+  q1Field.draw(t);
+  q1count.textContent=fmt(DA[t]); q1date.textContent=fmtDate(t);
+  markSpark(t);
+  if(t===JUN9 && !q1done){q1done=true; revealQ1();}
+}
+slider.addEventListener('input',()=>q1set(+slider.value));
+document.getElementById('q1go').addEventListener('click',()=>{
+  if(RM){slider.value=JUN9; q1set(JUN9); return;}
+  const from=+slider.value;
+  const dir=JUN9>=from?1:-1;
+  (function step(){
+    let t=+slider.value+dir*3;
+    if((dir>0&&t>=JUN9)||(dir<0&&t<=JUN9)) t=JUN9;
+    slider.value=t; q1set(t);
+    if(t!==JUN9) requestAnimationFrame(step);
+  })();
+});
+function countUp(el,target,suffix=''){
+  if(RM){el.textContent=fmt(target)+suffix;return;}
+  const t0=performance.now();
+  (function u(ts){const p=Math.min(1,(ts-t0)/900), e=1-Math.pow(1-p,3);
+    el.textContent=fmt(Math.round(target*e))+suffix;
+    if(p<1)requestAnimationFrame(u);})(t0);
+}
+function revealQ1(){
+  document.getElementById('q1answer').classList.add('on');
+  countUp(document.getElementById('q1val'),3478);
+  setBadge('b1','3,478');
+}
+/* Q1 sparkline */
+const spark=document.getElementById('q1spark');
+function buildSpark(){
+  const W=720,H=74; spark.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  const x=t=>t/(NDAYS-1)*W, y=v=>H-4-(v/5200)*(H-10);
+  let d='M'+DA.map((v,i)=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('L');
+  spark.innerHTML=
+    `<path d="${d}L${W},${H}L0,${H}Z" fill="rgba(57,135,229,.10)"/>`+
+    `<path d="${d}" fill="none" stroke="${CSS.blue}" stroke-width="1.5"/>`+
+    `<line x1="${x(JUN9)}" y1="4" x2="${x(JUN9)}" y2="${H-2}" stroke="${CSS.ink2}" stroke-dasharray="3 3" stroke-width="1"/>`+
+    `<text x="${x(JUN9)+5}" y="13">Jun 9</text>`+
+    `<line id="sparkcur" x1="0" y1="2" x2="0" y2="${H-2}" stroke="${CSS.ink}" stroke-width="1.2"/>`;
+}
+buildSpark();
+function markSpark(t){document.getElementById('sparkcur')
+  .setAttribute('transform',`translate(${(t/(NDAYS-1)*720).toFixed(1)},0)`);}
+q1set(0);
+
+/* ─────────── generic tooltip ─────────── */
+const tt=document.getElementById('tt');
+function showTT(html,ev){tt.innerHTML=html;tt.style.opacity=1;
+  const x=Math.min(ev.clientX+14,innerWidth-250);
+  tt.style.left=x+'px'; tt.style.top=(ev.clientY+16)+'px';}
+function hideTT(){tt.style.opacity=0;}
+
+/* ─────────── Q2: steps ─────────── */
+const s1=document.getElementById('s1'),s2=document.getElementById('s2'),s3=document.getElementById('s3');
+s1.addEventListener('click',()=>{
+  if(s1.classList.contains('done'))return;
+  s1.classList.add('done'); document.getElementById('s1r').textContent='4,370 active on April 1';
+  document.getElementById('segA').style.width='100%';
+  s2.disabled=false;
+});
+s2.addEventListener('click',()=>{
+  if(s2.classList.contains('done'))return;
+  s2.classList.add('done'); document.getElementById('s2r').textContent='469 cancellation requests';
+  document.getElementById('segC').style.width=(469/4370*100)+'%';
+  document.getElementById('segA').style.width=(3901/4370*100)+'%';
+  document.getElementById('q2legend').style.visibility='visible';
+  s3.disabled=false;
+});
+s3.addEventListener('click',()=>{
+  if(s3.classList.contains('done'))return;
+  s3.classList.add('done'); document.getElementById('s3r').textContent='469 ÷ 4,370 = 10.73%';
+  document.getElementById('q2answer').classList.add('on');
+  document.getElementById('q2chartwrap').style.display='block';
+  buildQ2Chart(); setBadge('b2','10.7%');
+});
+function buildQ2Chart(){
+  const svg=document.getElementById('q2chart'), W=720,H=240,L=46,R=10,T=16,B=34;
+  const iw=W-L-R, ih=H-T-B, ymax=.14;
+  const y=v=>T+ih-(v/ymax)*ih, bw=iw/MONTHLY.length*.56;
+  let s='';
+  for(const g of [0,.05,.10]){s+=`<line x1="${L}" y1="${y(g)}" x2="${W-R}" y2="${y(g)}" stroke="${CSS.grid}" stroke-width="1"/>
+    <text x="${L-8}" y="${y(g)+4}" text-anchor="end">${Math.round(g*100)}%</text>`;}
+  MONTHLY.forEach((d,i)=>{
+    const cx=L+iw*(i+.5)/MONTHLY.length, apr=d.m===4;
+    s+=`<rect class="q2b" data-i="${i}" x="${cx-bw/2}" y="${y(d.r)}" width="${bw}" height="${Math.max(0,T+ih-y(d.r)-1)}" rx="4"
+      fill="${apr?CSS.red:CSS.blue}" opacity="${apr?1:.55}"/>`;
+    if(apr) s+=`<text class="dlbl" x="${cx}" y="${y(d.r)-8}" text-anchor="middle" fill="${CSS.red}">10.7%</text>`;
+    s+=`<text x="${cx}" y="${H-12}" text-anchor="middle" ${apr?`fill="${CSS.ink}"`:''}>${d.n}</text>`;
+  });
+  s+=`<line x1="${L}" y1="${T+ih}" x2="${W-R}" y2="${T+ih}" stroke="${CSS.muted}" stroke-width="1"/>`;
+  svg.innerHTML=s;
+  svg.querySelectorAll('.q2b').forEach(rc=>{
+    const d=MONTHLY[+rc.dataset.i];
+    rc.addEventListener('mousemove',ev=>showTT(
+      `<b>${d.n} 2016</b><br>active on the 1st: <b>${fmt(d.active)}</b><br>churns: <b>${fmt(d.ch)}</b><br>rate: <b>${pct(d.r)}</b>`,ev));
+    rc.addEventListener('mouseleave',hideTT);
+  });
+  document.getElementById('q2table').innerHTML=
+    '<tr><th>month</th><th>active on 1st</th><th>churns</th><th>rate</th></tr>'+
+    MONTHLY.map(d=>`<tr><td>${d.n}</td><td>${fmt(d.active)}</td><td>${fmt(d.ch)}</td><td>${pct(d.r)}</td></tr>`).join('');
+}
+
+/* ─────────── Q3: projection ─────────── */
+const METHODS=[
+  {label:'Sept. rate held flat',rate:.0509,val:143,
+   txt:'Low-effort baseline: repeat September’s rate. 5.09% × 2,815 actives = <b>≈ 143 churns</b>. Ignores a deceleration that has been steady for 4 months.'},
+  {label:'Continued deceleration',rate:.0472,val:133,
+   txt:'Recommended: the rate falls each month by a factor of ≈ 0.93 (Jul–Sep average). 5.09% × 0.93 ≈ 4.7% × 2,815 = <b>≈ 133 churns</b>.'},
+  {label:'Already locked in at Oct 15',rate:null,val:96,
+   txt:'Factual floor: <b>96 October churns already locked in</b> at extraction (cancellation filed, last day of service in October) — with half the month’s cancellation window still open, consistent with a 130–145 full-month projection.'}];
+let q3sel=1, q3revealed=false;
+const Q3={W:720,H:280,L:52,R:24,T:18,B:36,ymax:.14};
+function q3x(i){return Q3.L+(Q3.W-Q3.L-Q3.R)*i/7;}       /* i: 0=Mar … 7=Oct */
+function q3y(v){return Q3.T+(Q3.H-Q3.T-Q3.B)*(1-v/Q3.ymax);}
+function buildQ3(){
+  const svg=document.getElementById('q3chart');
+  let s='';
+  for(const g of [0,.05,.10]){s+=`<line x1="${Q3.L}" y1="${q3y(g)}" x2="${Q3.W-Q3.R}" y2="${q3y(g)}" stroke="${CSS.grid}"/>
+    <text x="${Q3.L-8}" y="${q3y(g)+4}" text-anchor="end">${Math.round(g*100)}%</text>`;}
+  const names=['Mar','Apr','May','Jun','Jul','Aug','Sep','Oct'];
+  names.forEach((n,i)=>{s+=`<text x="${q3x(i)}" y="${Q3.H-12}" text-anchor="middle" ${i===7?`fill="${i===7&&q3revealed?CSS.ink:CSS.muted}"`:''}>${n}</text>`;});
+  const pts=MONTHLY.map((d,i)=>[q3x(i),q3y(d.r)]);
+  s+=`<path d="M${pts.map(p=>p.join(',')).join('L')}" fill="none" stroke="${CSS.blue}" stroke-width="2"/>`;
+  MONTHLY.forEach((d,i)=>{s+=`<circle class="q3p" data-i="${i}" cx="${q3x(i)}" cy="${q3y(d.r)}" r="5"
+    fill="${CSS.blue}" stroke="#0e1116" stroke-width="2"/>`;});
+  s+=`<text class="dlbl" x="${q3x(0)}" y="${q3y(MONTHLY[0].r)-12}" text-anchor="middle">12.2%</text>`;
+  s+=`<text class="dlbl" x="${q3x(6)+2}" y="${q3y(MONTHLY[6].r)-12}" text-anchor="middle">5.1%</text>`;
+  s+=`<g id="q3proj" style="opacity:0;transition:opacity .7s"></g>`;
+  svg.innerHTML=s;
+  svg.querySelectorAll('.q3p').forEach(c=>{
+    const d=MONTHLY[+c.dataset.i];
+    c.addEventListener('mousemove',ev=>showTT(
+      `<b>${d.n} 2016</b><br>rate: <b>${pct(d.r)}</b><br>${fmt(d.ch)} churns / ${fmt(d.active)} actives`,ev));
+    c.addEventListener('mouseleave',hideTT);
+  });
+  if(q3revealed) drawProj();
+}
+function drawProj(){
+  const g=document.getElementById('q3proj'), m=METHODS[q3sel];
+  const x0=q3x(6), y0=q3y(MONTHLY[6].r), x1=q3x(7);
+  let s='';
+  METHODS.forEach((mm,i)=>{ if(mm.rate!==null&&i!==q3sel)
+    s+=`<circle cx="${x1}" cy="${q3y(mm.rate)}" r="4" fill="none" stroke="${CSS.muted}" stroke-width="1.4"/>`;});
+  if(m.rate!==null){
+    s+=`<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${q3y(m.rate)}" stroke="${CSS.red}" stroke-width="2" stroke-dasharray="6 5"/>
+      <circle cx="${x1}" cy="${q3y(m.rate)}" r="6" fill="${CSS.red}" stroke="#0e1116" stroke-width="2"/>
+      <text class="dlbl" x="${x1+14}" y="${q3y(m.rate)+30}" text-anchor="end" fill="${CSS.red}">${pct(m.rate)} → ≈ ${m.val}</text>`;
+  }else{
+    s+=`<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${q3y(.068)}" stroke="${CSS.muted}" stroke-width="1.5" stroke-dasharray="3 4"/>
+      <circle cx="${x1}" cy="${q3y(.068)}" r="6" fill="${CSS.amber}" stroke="#0e1116" stroke-width="2"/>
+      <text class="dlbl" x="${x1+14}" y="${q3y(.068)-16}" text-anchor="end" fill="${CSS.amber}">96 locked in at Oct 15</text>`;
+  }
+  g.innerHTML=s; g.style.opacity=1;
+  document.getElementById('q3method').innerHTML=METHODS[q3sel].txt;
+}
+buildQ3();
+document.getElementById('q3go').addEventListener('click',function(){
+  q3revealed=true; this.style.display='none';
+  document.getElementById('q3chips').style.display='flex';
+  document.getElementById('q3method').style.display='block';
+  buildQ3();
+  document.getElementById('q3answer').classList.add('on');
+  setBadge('b3','≈ 133');
+});
+document.querySelectorAll('#q3chips .chipbtn').forEach(b=>b.addEventListener('click',()=>{
+  q3sel=+b.dataset.m;
+  document.querySelectorAll('#q3chips .chipbtn').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  drawProj();
+}));
+
+/* ─────────── Q4: explorer ─────────── */
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));
+  document.querySelectorAll('.tabpanel').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));
+}));
+
+/* tenure tab */
+(function(){
+  const svg=document.getElementById('tChart'),W=720,H=260,L=46,R=10,T=18,B=36;
+  const iw=W-L-R,ih=H-T-B,ymax=.14,y=v=>T+ih-(v/ymax)*ih,bw=iw/8*.56;
+  let s='';
+  for(const g of [0,.05,.10]){s+=`<line x1="${L}" y1="${y(g)}" x2="${W-R}" y2="${y(g)}" stroke="${CSS.grid}"/>
+    <text x="${L-8}" y="${y(g)+4}" text-anchor="end">${Math.round(g*100)}%</text>`;}
+  TEN.forEach((d,i)=>{
+    const r=d.ch/d.n, cx=L+iw*(i+.5)/8;
+    s+=`<rect class="tb" data-i="${i}" x="${cx-bw/2}" y="${y(r)}" width="${bw}" height="${T+ih-y(r)-1}" rx="4"
+      fill="${CSS.blue}" opacity="${.35+.65*(r/.125)}"/>`;
+    if(i===0||i===3||i===7) s+=`<text class="dlbl" x="${cx}" y="${y(r)-8}" text-anchor="middle">${pct(r)}</text>`;
+    s+=`<text x="${cx}" y="${H-12}" text-anchor="middle">M${d.k}</text>`;
+  });
+  s+=`<line x1="${L}" y1="${T+ih}" x2="${W-R}" y2="${T+ih}" stroke="${CSS.muted}"/>
+    <text x="${L}" y="${H-1}" >tenure month (M1 = first subscription month)</text>`;
+  svg.innerHTML=s;
+  svg.querySelectorAll('.tb').forEach(rc=>{
+    const d=TEN[+rc.dataset.i];
+    rc.addEventListener('mousemove',ev=>showTT(
+      `<b>Month #${d.k}</b><br>churn rate: <b>${pct(d.ch/d.n)}</b><br>${fmt(d.ch)} churns / ${fmt(d.n)} customers reaching it`,ev));
+    rc.addEventListener('mouseleave',hideTT);
+  });
+})();
+
+/* cities tab */
+(function(){
+  const svg=document.getElementById('cChart'),W=720,H=250,L=46,R=64,T=18,B=36;
+  const iw=W-L-R,ih=H-T-B,ymax=.14,y=v=>T+ih-(v/ymax)*ih,x=i=>L+iw*i/7;
+  let s='';
+  for(const g of [0,.05,.10]){s+=`<line x1="${L}" y1="${y(g)}" x2="${W-R}" y2="${y(g)}" stroke="${CSS.grid}"/>
+    <text x="${L-8}" y="${y(g)+4}" text-anchor="end">${Math.round(g*100)}%</text>`;}
+  const series=[['City 1',CSS.blue,d=>d.c1/d.n1],['City 2',CSS.green,d=>d.c2/d.n2],['City 3',CSS.amber,d=>d.c3/d.n3]];
+  /* end-of-line labels: spread the ones that overlap */
+  const lab=series.map(([, ,fn],si)=>({si,y:y(fn(TEN[7]))})).sort((a,b)=>a.y-b.y);
+  for(let i=1;i<lab.length;i++) if(lab[i].y-lab[i-1].y<15) lab[i].y=lab[i-1].y+15;
+  const labY={}; lab.forEach(o=>labY[o.si]=o.y);
+  series.forEach(([name,col,fn],si)=>{
+    const pts=TEN.map((d,i)=>[x(i),y(fn(d))]);
+    s+=`<path d="M${pts.map(p=>p.map(v=>v.toFixed(1)).join(',')).join('L')}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    pts.forEach((p,i)=>{s+=`<circle class="cp" data-s="${si}" data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="4.5"
+      fill="${col}" stroke="#0e1116" stroke-width="2"/>`;});
+    s+=`<text x="${x(7)+10}" y="${labY[si]+4}" fill="${col}">${name}</text>`;
+  });
+  TEN.forEach((d,i)=>{s+=`<text x="${x(i)}" y="${H-12}" text-anchor="middle">M${d.k}</text>`;});
+  s+=`<line x1="${L}" y1="${T+ih}" x2="${W-R}" y2="${T+ih}" stroke="${CSS.muted}"/>`;
+  svg.innerHTML=s;
+  svg.querySelectorAll('.cp').forEach(c=>{
+    const d=TEN[+c.dataset.i],[name,,fn]=series[+c.dataset.s];
+    c.addEventListener('mousemove',ev=>showTT(`<b>${name} · month #${d.k}</b><br>rate: <b>${pct(fn(d))}</b>`,ev));
+    c.addEventListener('mouseleave',hideTT);
+  });
+})();
+
+/* timing tab */
+(function(){
+  const svg=document.getElementById('wChart'),W=720,H=250,L=46,R=10,T=30,B=40;
+  const iw=W-L-R,ih=H-T-B,ymax=280,nb=32,y=v=>T+ih-(v/ymax)*ih,bw=iw/nb*.72;
+  let s='';
+  for(const g of [0,100,200]){s+=`<line x1="${L}" y1="${y(g)}" x2="${W-R}" y2="${y(g)}" stroke="${CSS.grid}"/>
+    <text x="${L-8}" y="${y(g)+4}" text-anchor="end">${g}</text>`;}
+  /* axis: D−31 (cycle start) → D0 (last day of the cycle) */
+  for(let d=0;d<nb;d++){
+    const v=BEFORE[d]; if(v===undefined)continue;
+    const cx=L+iw*(nb-1-d+.5)/nb, last=d<=7;
+    s+=`<rect class="wb" data-d="${d}" x="${cx-bw/2}" y="${y(v)}" width="${bw}" height="${T+ih-y(v)}" rx="2.5"
+      fill="${last?CSS.red:CSS.blue}" opacity="${last?.95:.45}"/>`;
+  }
+  const x7=L+iw*(nb-1-7)/nb;
+  s+=`<line x1="${x7}" y1="${T-6}" x2="${W-R-2}" y2="${T-6}" stroke="${CSS.red}" stroke-width="1.5"/>
+    <text class="dlbl" x="${W-R-2}" y="${T-12}" text-anchor="end" fill="${CSS.red}">last 7 days: 64.6% of cancellations</text>`;
+  [[31,'D−31'],[21,'D−21'],[14,'D−14'],[7,'D−7'],[0,'D0']].forEach(([d,lb])=>{
+    s+=`<text x="${L+iw*(nb-1-d+.5)/nb}" y="${H-12}" text-anchor="middle">${lb}</text>`;});
+  s+=`<line x1="${L}" y1="${T+ih}" x2="${W-R}" y2="${T+ih}" stroke="${CSS.muted}"/>
+    <text x="${W-R-2}" y="${H-1}" text-anchor="end">D0 = last day of the cycle, eve of the next charge</text>`;
+  svg.innerHTML=s;
+  svg.querySelectorAll('.wb').forEach(rc=>{
+    const d=+rc.dataset.d;
+    rc.addEventListener('mousemove',ev=>showTT(
+      `<b>D−${d}</b> (${d===0?'last day of the cycle':d+' days before the end of the cycle'})<br><b>${fmt(BEFORE[d])}</b> cancellation requests`,ev));
+    rc.addEventListener('mouseleave',hideTT);
+  });
+})();
+
+document.getElementById('q4go').addEventListener('click',function(){
+  this.style.display='none';
+  document.getElementById('q4answer').classList.add('on');
+  setBadge('b4','4 levers');
+});
+</script>
+</body>
+</html>
