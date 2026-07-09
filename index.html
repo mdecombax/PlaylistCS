@@ -159,6 +159,10 @@
   td:first-child,th:first-child{text-align:left}
   footer{max-width:1020px;margin:0 auto;padding:30px 24px 60px;color:var(--muted);
     font-family:var(--mono);font-size:11px;border-top:1px solid var(--hair)}
+  .notice{display:flex;gap:10px;align-items:flex-start;font-family:var(--mono);font-size:12px;
+    line-height:1.6;color:var(--ink2);border:1px solid rgba(201,133,0,.55);background:rgba(201,133,0,.09);
+    border-radius:10px;padding:12px 16px;margin:0 0 30px;max-width:74ch}
+  .notice b{color:var(--amber);font-weight:600;letter-spacing:.08em}
 </style>
 </head>
 <body>
@@ -175,6 +179,9 @@
 
 <!-- ═══════════ ACT 0 · CONTEXT ═══════════ -->
 <section class="act" id="act0">
+  <div class="notice">🔒<span><b>UNLISTED PAGE</b> — shared with the Playlist recruiting team. Excluded from
+    search engines (noindex) and reachable only through this direct link. The raw dataset is not
+    published here, only the aggregates.</span></div>
   <p class="eyebrow">FP&amp;A CASE STUDY · DATA PULLED OCTOBER 15, 2016</p>
   <h1>February 2016.<br>5,001 customers join ClassPass.</h1>
   <p class="lede">Eight months later, only 2,708 remain. This investigation follows the cohort day
@@ -479,9 +486,7 @@
 
 <footer>CHURN INVESTIGATION · CLASSPASS — FP&amp;A CASE STUDY · FEBRUARY 2016 COHORT · DATA AS OF OCT 15, 2016<br>
 INTERACTIVE COMPANION TO THE EXCEL DELIVERABLE · MARTIN DECOMBARIEU<br>
-<span style="color:var(--muted);opacity:.75">This page is unlisted: it is excluded from search engines (noindex) and reachable only through this
-direct link, shared with the Playlist recruiting team. The raw dataset is not published — only the
-aggregates shown here.</span></footer>
+<span style="color:var(--muted);opacity:.75">UNLISTED PAGE · NOINDEX · SHARED WITH THE PLAYLIST RECRUITING TEAM · RAW DATASET NOT PUBLISHED</span></footer>
 <div id="tt" role="tooltip"></div>
 
 <script>
